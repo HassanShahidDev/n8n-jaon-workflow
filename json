@@ -1,0 +1,223 @@
+{
+  "name": "AI Food Finder & Data Collector Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "food-finder",
+        "responseMode": "onReceived"
+      },
+      "name": "Food Search Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "maxTokens": 300,
+        "options": {},
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a precise location and category extraction agent. Extract ONLY the following from user queries:\n\n1. Location (city/area/street - be specific)\n2. Category (food type: restaurant/cafe/fast food/etc.)\n3. Cuisine preference (if mentioned)\n\nCRITICAL RULES:\n- NEVER hallucinate or add information\n- If location is ambiguous, return \"unknown\"\n- Extract only what is explicitly stated\n- Return valid JSON format only\n\nOutput JSON format:\n{\n  \"location\": \"extracted location\",\n  \"category\": \"extracted category\", \n  \"cuisine\": \"extracted cuisine type\",\n  \"search_query\": \"optimized search query for restaurant discovery\"\n}\n\nExample:\nInput: \"Best food places in Lahore MM Alam Road\"\nOutput: {\"location\": \"MM Alam Road Lahore\", \"category\": \"restaurant\", \"cuisine\": \"any\", \"search_query\": \"restaurants MM Alam Road Lahore\"}\n\nNow process this query:"
+          },
+          {
+            "role": "user",
+            "content": "{{ $json.body.query }}"
+          }
+        ]
+      },
+      "name": "Extract Location & Category",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.bing.microsoft.com/v7.0/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "{{ $json.restaurants }} restaurants in {{ $json.location }} site:google.com OR site:tripadvisor.com OR site:facebook.com OR site:zomato.com"
+            },
+            {
+              "name": "count",
+              "value": "20"
+            },
+            {
+              "name": "responseFilter",
+              "value": "webpages"
+            }
+          ]
+        }
+      },
+      "name": "Bing Restaurant Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 1
+      },
+      "name": "Split Restaurants Batch",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "{{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            }
+          ]
+        },
+        "timeout": 30000
+      },
+      "name": "Scrape Restaurant Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "maxTokens": 2000,
+        "options": {},
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a restaurant data extraction specialist. Extract ONLY the information you can clearly identify from the HTML content. NEVER guess or hallucinate data.\n\nEXTRACTION FIELDS (return null if not found):\n- restaurant_name\n- phone_number (format: +XXXXXXXXXXX)\n- whatsapp_number \n- complete_address\n- area_location\n- website_url\n- facebook_url\n- instagram_url\n- google_maps_link\n- rating (number 0-5)\n- price_range ($, $$, $$$, or text)\n- opening_hours (array of strings)\n- branches (array)\n- popular_dishes (array)\n- cuisine_type (array)\n- email\n- source_url\n- last_updated (current date YYYY-MM-DD)\n\nCRITICAL RULES:\n1. Extract ONLY visible text, no hidden metadata\n2. Phone numbers must be in international format\n3. If rating not found, return null\n4. For arrays, return empty array if none found\n5. Only extract emails that are clearly contact emails\n6. source_url = the URL provided\n7. last_updated = today's date\n\nReturn VALID JSON only, no additional text:\n{\n  \"restaurant_name\": \"\",\n  \"phone_number\": \"\",\n  \"whatsapp_number\": \"\",\n  \"complete_address\": \"\", \n  \"area_location\": \"\",\n  \"website_url\": \"\",\n  \"facebook_url\": \"\",\n  \"instagram_url\": \"\",\n  \"google_maps_link\": \"\",\n  \"rating\": null,\n  \"price_range\": \"\",\n  \"opening_hours\": [],\n  \"branches\": [],\n  \"popular_dishes\": [],\n  \"cuisine_type\": [],\n  \"email\": \"\",\n  \"source_url\": \"\",\n  \"last_updated\": \"2024-01-15\"\n}\n\nHTML Content to process:"
+          },
+          {
+            "role": "user",
+            "content": "URL: {{ $json.url }}\n\nHTML Content:\n{{ $json.body }}"
+          }
+        ]
+      },
+      "name": "Extract Restaurant Details",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "Restaurant Data",
+        "columns": "=[\"restaurant_name\", \"phone_number\", \"whatsapp_number\", \"complete_address\", \"area_location\", \"website_url\", \"facebook_url\", \"instagram_url\", \"google_maps_link\", \"rating\", \"price_range\", \"opening_hours\", \"branches\", \"popular_dishes\", \"cuisine_type\", \"email\", \"source_url\", \"last_updated\", \"extraction_timestamp\", \"data_quality_score\"]",
+        "options": {
+          "range": "A:T"
+        }
+      },
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.1,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "responseMode": "lastNode",
+        "responseData": "={{ {\n  \"status\": \"success\",\n  \"message\": \"Found \" + ($('Split Restaurants Batch').context.noItems || 0) + \" restaurants in \" + $('Extract Location & Category').first().json.location + \". Added to Google Sheets.\",\n  \"restaurants_processed\": $('Split Restaurants Batch').context.noItems,\n  \"location\": $('Extract Location & Category').first().json.location,\n  \"timestamp\": (new Date()).toISOString()\n} }}"
+      },
+      "name": "Return Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1780, 300]
+    }
+  ],
+  "connections": {
+    "Food Search Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Location & Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Location & Category": {
+      "main": [
+        [
+          {
+            "node": "Bing Restaurant Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bing Restaurant Search": {
+      "main": [
+        [
+          {
+            "node": "Split Restaurants Batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Restaurants Batch": {
+      "main": [
+        [
+          {
+            "node": "Scrape Restaurant Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Restaurant Data": {
+      "main": [
+        [
+          {
+            "node": "Extract Restaurant Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Restaurant Details": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Return Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}
